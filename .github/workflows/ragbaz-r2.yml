@@ -36,7 +36,7 @@ jobs:
             test -n "$value" || { echo "::error::R2 secrets not configured"; exit 1; }
           done
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
       - name: Download existing GitHub Release and verify checksums
         env:
           GH_TOKEN: ${{ github.token }}
