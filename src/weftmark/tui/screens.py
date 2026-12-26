@@ -10,7 +10,14 @@ from textual.widgets import DataTable, Footer, Header, Static
 
 from weftmark.application.status import ChangeSetStatus
 from weftmark.tui.data import TuiError
-from weftmark.tui.formatting import detail_text, evidence_summary, inspector_text, sort_statuses
+from weftmark.tui.formatting import (
+    detail_text,
+    evidence_summary,
+    inspector_text,
+    sort_statuses,
+    tutorial_page,
+    tutorial_steps,
+)
 from weftmark.adapters.runtime_status import runtime_text
 
 
@@ -21,6 +28,7 @@ class ChangeSetListScreen(Screen):
         Binding("l", "select", "Open", show=True),
         Binding("r", "refresh", "Refresh", show=True),
         Binding("s", "system", "System / signing", show=True),
+        Binding("t", "tutorial", "Guided tour", show=True),
         Binding("?", "help", "Help", show=True),
         Binding("q", "quit", "Quit", show=True),
     ]
@@ -33,7 +41,7 @@ class ChangeSetListScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header()
         yield DataTable(id="change-sets")
-        yield Static("No Change Sets in this workspace.", id="empty-message")
+        yield Static(empty_workspace_text(), id="empty-message", markup=False)
         yield Footer()
 
     def on_mount(self) -> None:
@@ -84,6 +92,9 @@ class ChangeSetListScreen(Screen):
 
     def action_help(self) -> None:
         self.app.push_screen(TextInspectorScreen(binding_help(self)))
+
+    def action_tutorial(self) -> None:
+        self.app.push_screen(TutorialScreen())
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         status = self._by_id.get(str(event.row_key.value))
@@ -161,6 +172,72 @@ def binding_help(screen: Screen) -> str:
         f"{binding.key}: {binding.description}" for binding in screen.BINDINGS
         if isinstance(binding, Binding)
     )
+
+
+def binding_keys(*screens: type[Screen]) -> dict[str, str]:
+    """Map each binding action to the first key that dispatches it."""
+    keys: dict[str, str] = {}
+    for screen in screens:
+        for binding in screen.BINDINGS:
+            if isinstance(binding, Binding):
+                keys.setdefault(binding.action, binding.key.split(",")[0])
+    return keys
+
+
+def empty_workspace_text() -> str:
+    tour = binding_keys(ChangeSetListScreen)["tutorial"]
+    return (
+        "No Change Sets in this workspace.\n"
+        f"Press {tour} for a guided tour, or create one in a terminal:\n"
+        "  weftmark changeset create my-change --goal \"...\" --scope file:src/**"
+    )
+
+
+class TutorialScreen(Screen):
+    """A read-only tour of the CLI loop this reviewer observes."""
+
+    BINDINGS = [
+        Binding("n", "next", "Next", show=True),
+        Binding("p", "previous", "Previous", show=True),
+        Binding("?", "help", "Help", show=True),
+        Binding("h,escape", "back", "Back", show=True),
+        Binding("q", "quit", "Quit", show=True),
+    ]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._steps = tutorial_steps(binding_keys(ChangeSetListScreen, ChangeSetDetailScreen))
+        self._index = 0
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield VerticalScroll(
+            Static(tutorial_page(self._steps, 0), id="tutorial", markup=False)
+        )
+        yield Footer()
+
+    def _show(self, index: int) -> None:
+        self._index = max(0, min(index, len(self._steps) - 1))
+        self.query_one("#tutorial", Static).update(tutorial_page(self._steps, self._index))
+
+    def action_next(self) -> None:
+        if self._index == len(self._steps) - 1:
+            back = binding_keys(TutorialScreen)["back"]
+            self.notify(f"End of the tour. Press {back} to go back.")
+            return
+        self._show(self._index + 1)
+
+    def action_previous(self) -> None:
+        self._show(self._index - 1)
+
+    def action_help(self) -> None:
+        self.app.push_screen(TextInspectorScreen(binding_help(self)))
+
+    def action_back(self) -> None:
+        self.app.pop_screen()
+
+    def action_quit(self) -> None:
+        self.app.exit()
 
 
 class TextInspectorScreen(Screen):

@@ -133,3 +133,84 @@ def inspector_text(status: ChangeSetStatus, view: str) -> str:
     else:
         raise ValueError(f"Unknown inspector: {view}")
     return "\n".join(lines)
+
+
+# Placeholders name binding *actions*; the screen fills them from its binding
+# tables, so a rebind changes the tour instead of leaving it advertising a key
+# the dispatcher no longer has.
+_TUTORIAL_STEPS: tuple[tuple[str, str], ...] = (
+    (
+        "What this reviewer shows",
+        "WeftMark records why work exists, what it may touch, and what proves it\n"
+        "is ready. This reviewer only reads those records: nothing here changes\n"
+        "the ledger, Git or a forge. Every change below is a weftmark CLI command\n"
+        "you run in a terminal.",
+    ),
+    (
+        "Change Sets",
+        "A Change Set binds a goal, a base commit, a branch and declared scopes\n"
+        "(file:src/** or a contract such as contract:api-v1). Create one:\n"
+        "\n"
+        "  weftmark changeset create my-change --goal \"Add feature X\" --scope file:src/**\n"
+        "\n"
+        "Then press {refresh} in the list to reload, and {select} to open a row.",
+    ),
+    (
+        "Evidence",
+        "Evidence is a command result bound to the exact Git head it ran on.\n"
+        "Commit first, then record it:\n"
+        "\n"
+        "  weftmark changeset refresh my-change\n"
+        "  weftmark evidence run my-change --kind test --command pytest -q\n"
+        "\n"
+        "A new commit makes earlier evidence stale. In a Change Set,\n"
+        "press {evidence} to inspect its evidence.",
+    ),
+    (
+        "Review",
+        "A review computes readiness from current evidence. \"ready\" means the\n"
+        "declared evidence policy is satisfied, not that a person approved:\n"
+        "\n"
+        "  weftmark review create my-change --require test\n"
+        "\n"
+        "In a Change Set, press {review} to see the latest review and whether it\n"
+        "still matches the observed head.",
+    ),
+    (
+        "Lifecycle and handoff",
+        "Move a reviewed Change Set through its lifecycle, and leave a handoff\n"
+        "for whoever continues (it needs a clean worktree):\n"
+        "\n"
+        "  weftmark changeset transition my-change review\n"
+        "  weftmark handoff create my-change --task \"Add feature X\" --next \"Merge after CI\"\n"
+        "\n"
+        "Press {handoff} for the handoff and {git} for the Git observation.",
+    ),
+    (
+        "Tasks and claims",
+        "For planned work, a task records intent and a claim leases its scopes so\n"
+        "collisions are visible before anyone edits:\n"
+        "\n"
+        "  weftmark task create my-task --title \"Feature X\" --why \"...\" --what \"...\" --scope file:src/**\n"
+        "  weftmark task claim my-task\n"
+        "  weftmark task complete my-task --reason \"merged and verified\"\n"
+        "\n"
+        "Work merged without a claim is closed with weftmark task reconcile.",
+    ),
+    (
+        "Where to go next",
+        "Press {help} on any screen for its keys, {system} for runtime and signing\n"
+        "facts. weftmark --help lists every command; docs/QUICKSTART.md walks\n"
+        "through the same loop in a scratch repository.",
+    ),
+)
+
+
+def tutorial_steps(keys: dict[str, str]) -> tuple[tuple[str, str], ...]:
+    """Tutorial pages with key names taken from the live binding tables."""
+    return tuple((title, body.format_map(keys)) for title, body in _TUTORIAL_STEPS)
+
+
+def tutorial_page(steps: tuple[tuple[str, str], ...], index: int) -> str:
+    title, body = steps[index]
+    return f"Guided tour {index + 1}/{len(steps)}: {title}\n\n{body}"
