@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -10,7 +11,10 @@ from weftmark.tui.app import ReviewApp
 from weftmark.tui.data import load_workspace_status
 
 CHANGE_SET_COUNT = 50
-BUDGET_SECONDS = 1.0
+# The interactive budget is 1.0s on a developer machine. Shared build hosts
+# (Nix sandboxes on CI runners) can be uniformly slower than any user's
+# terminal, so a packager may relax it explicitly; it is never relaxed silently.
+BUDGET_SECONDS = float(os.environ.get("WEFTMARK_STARTUP_BUDGET_SECONDS", "1.0"))
 ATTEMPTS = 3
 
 
@@ -62,6 +66,7 @@ async def _mount_after_loading(repo: Path) -> float:
 
 
 def test_startup_stays_interactive_with_fifty_change_sets(tmp_path: Path) -> None:
+    assert BUDGET_SECONDS > 0, "WEFTMARK_STARTUP_BUDGET_SECONDS must be a positive number of seconds"
     repo = build_workspace_with_many_change_sets(tmp_path)
 
     # Another process on the machine can only make a start look slower, so the
