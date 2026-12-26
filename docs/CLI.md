@@ -95,12 +95,14 @@ with `binding_state: "reconciled"` and `claim_id: null`.
 
 `task complete` normally releases the task's still-active claim. If the claim's
 lease lapsed before the work merged, completion still works, but only when
-**no other claim has taken an overlapping scope since the lease expired**, and
-the usual proof holds (merged Change Set, releasable review at the exact
-head). It then records a `task_completion_expired_claim` entry naming the
-claim, its expiry time, the head and the review before marking the task
+**no other claim took an overlapping scope while the work was unowned** — from
+the lease's expiry until the Change Set was marked merged — and the usual
+proof holds (merged Change Set, releasable review at the exact head). Claims
+taken after the merge cannot have changed the merged head and do not block.
+It then records a `task_completion_expired_claim` entry naming the claim, its
+expiry and merge times, the head and the review before marking the task
 `done`. The result reports `"claim_state": "expired"` rather than claiming a
-release. If someone else claimed those scopes in the meantime, completion is
+release. If someone else claimed those scopes before the merge, completion is
 refused until that work is reconciled.
 
 ## Color

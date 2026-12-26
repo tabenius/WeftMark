@@ -164,3 +164,35 @@ tasks:
       - kind: review
         required: true
         criterion: Owner approved the relaxed rule (2026-12-26); review that it cannot bypass competing work.
+
+  - slug: expired-claim-merge-window
+    title: Only claims taken before the merge block completing an expired claim
+    status: in_progress
+    priority: P1
+    depends:
+      - task-complete-after-lease-expiry
+    purpose: >
+      The expired-claim rule counted every overlapping claim since the lease
+      lapsed. Claims taken after the Change Set merged cannot have changed the
+      merged head, yet unrelated later work blocked native-task-reconcile.
+    scope:
+      files:
+        - src/weftmark/application/task_completion.py
+        - tests/application/test_task_completion.py
+        - docs/CLI.md
+        - tasks/92-review-tooling-gaps.weft.yml
+      contracts:
+        - contract:native-task-completion
+    deliverables:
+      - Competing claims count only inside the window from lease expiry to the first merged Change Set snapshot; the record adds merged_at.
+    accept:
+      - A claim taken after the merge does not block, and the completion records merged_at.
+    negative:
+      - A claim taken between expiry and merge still refuses completion, even if since released.
+    evidence:
+      - kind: test
+        required: true
+        command: python -m pytest -q tests/application/test_task_completion.py
+      - kind: review
+        required: true
+        criterion: Owner approved the narrowing (2026-12-26).
