@@ -128,3 +128,39 @@ tasks:
     notes: >
       Closes the gap recorded in the 2026-11-25 handoff. The original draft was
       salvaged from an uncommitted worktree file and fixed under test.
+
+  - slug: task-complete-after-lease-expiry
+    title: Complete merged work whose claim lease expired, when nobody claimed its scopes since
+    status: in_progress
+    priority: P1
+    depends:
+      - native-task-reconcile
+    purpose: >
+      native-task-reconcile merged as PR #67, but its claim lease expired before
+      the merge. task complete refused expired claims, claim renew needs an active
+      claim, and task reconcile refuses tasks with a work binding, so the task
+      could never be closed truthfully. Long reviews make this the normal case.
+    scope:
+      files:
+        - src/weftmark/application/task_completion.py
+        - src/weftmark/cli/main.py
+        - tests/application/test_task_completion.py
+        - docs/CLI.md
+        - tasks/92-review-tooling-gaps.weft.yml
+      contracts:
+        - contract:native-task-completion
+    deliverables:
+      - Completion accepts an expired bound claim only if no other claim acquired an overlapping scope since it expired.
+      - A durable task_completion_expired_claim record precedes the done transition, and results report claim_state expired.
+    accept:
+      - Expired claim, no competitor, merged and exact-head reviewed work completes and retries idempotently.
+    negative:
+      - A claim that took an overlapping scope after the expiry, even if since released, refuses completion.
+      - An expired claim is never reported or recorded as released.
+    evidence:
+      - kind: test
+        required: true
+        command: python -m pytest -q tests/application/test_task_completion.py tests/cli/test_cli_task_claims.py
+      - kind: review
+        required: true
+        criterion: Owner approved the relaxed rule (2026-12-26); review that it cannot bypass competing work.

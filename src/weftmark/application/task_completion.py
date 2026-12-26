@@ -23,8 +23,11 @@ from weftmark.application.task_claims import TaskClaimService, TaskWorkBinding
 from weftmark.application.tasks import task_from_payload, task_to_payload
 from weftmark.application.workspace import binding_from_payload
 from weftmark.domain.changeset import ChangeSetState
-from weftmark.domain.lock import LockState
+from weftmark.domain.lock import LockEventKind, LockState, scopes_overlap
 from weftmark.domain.task import TaskError, TaskIntent, TaskState
+
+
+EXPIRED_CLAIM_KIND = "task_completion_expired_claim"
 
 
 class TaskCompletionError(ValueError):
@@ -39,6 +42,7 @@ class TaskCompletionResult:
     head_sha: str
     completed: bool
     claim_released: bool
+    claim_state: str = "released"
 
 
 class TaskCompletionService:
@@ -72,10 +76,12 @@ class TaskCompletionService:
             raise TaskCompletionError(
                 "task completion requires a completed native work binding"
             )
+        entries = self._ledger.snapshot()
         current, change_set, claim, review = _proof_from_entries(
-            self._ledger.snapshot(),
+            entries,
             binding=binding,
             observed_at=completed_at,
+            allow_expired=True,
         )
         review_id = str(review["decision"]["id"])
         if current.state is TaskState.DONE:
@@ -87,6 +93,7 @@ class TaskCompletionService:
                 change_set.latest.head_sha,
                 False,
                 False,
+                _final_claim_state(entries, binding),
             )
         if completed_at < max(
             current.updated_at,
@@ -98,7 +105,15 @@ class TaskCompletionService:
 
         claim_state = _claim_state(claim, completed_at)
         claim_released = False
-        if claim_state is LockState.ACTIVE:
+        if claim_state is LockState.EXPIRED:
+            self._record_expired_claim(
+                binding,
+                claim,
+                head_sha=change_set.latest.head_sha,
+                review_id=review_id,
+                checked_at=completed_at,
+            )
+        elif claim_state is LockState.ACTIVE:
             self._claims.release(
                 binding.claim_id,
                 agent_id=binding.agent_id,
@@ -126,6 +141,7 @@ class TaskCompletionService:
                     change_set.latest.head_sha,
                     False,
                     claim_released,
+                    _final_claim_state(entries, binding),
                 )
             if current.state is not TaskState.IN_PROGRESS:
                 raise TaskCompletionError(
@@ -156,11 +172,66 @@ class TaskCompletionService:
                     change_set.latest.head_sha,
                     True,
                     claim_released,
+                    _final_claim_state(entries, binding),
                 )
             except LedgerHeadChanged:
                 continue
         raise TaskCompletionError(
             "ledger remained busy while completing task; retry is safe"
+        )
+
+    def _record_expired_claim(
+        self,
+        binding: TaskWorkBinding,
+        claim: Claim,
+        *,
+        head_sha: str,
+        review_id: str,
+        checked_at: datetime,
+    ) -> None:
+        """Accept an expired lease only when nobody claimed its scopes since.
+
+        A lease that lapsed before merge proves nothing was *held*; it is still
+        the only claim this work ever had. Completion may close it if no other
+        claim acquired an overlapping scope from the moment it expired, and it
+        records that exception durably instead of pretending a release.
+        """
+        expired_at = max(lock.expires_at for lock in claim.locks)
+        for _ in range(8):
+            entries = self._ledger.snapshot()
+            if _expired_claim_record(entries, binding) is not None:
+                return
+            competing = _competing_claims(entries, claim, since=expired_at)
+            if competing:
+                raise TaskCompletionError(
+                    "bound claim expired and its scopes were claimed since by "
+                    + ", ".join(competing)
+                    + "; that work must be reconciled before completion"
+                )
+            expected = entries[-1].digest if entries else LEDGER_GENESIS_DIGEST
+            try:
+                self._ledger.record_if_head(
+                    kind=EXPIRED_CLAIM_KIND,
+                    entity_id=binding.task_id,
+                    payload={
+                        "schema_version": 1,
+                        "task_id": binding.task_id,
+                        "change_set_id": binding.change_set_id,
+                        "claim_id": binding.claim_id,
+                        "expired_at": expired_at.isoformat(),
+                        "head_sha": head_sha,
+                        "review_id": review_id,
+                        "competing_claims": [],
+                        "checked_at": checked_at.isoformat(),
+                    },
+                    recorded_at=checked_at,
+                    expected_digest=expected,
+                )
+                return
+            except LedgerHeadChanged:
+                continue
+        raise TaskCompletionError(
+            "ledger remained busy while recording the expired claim; retry is safe"
         )
 
 
@@ -174,6 +245,7 @@ def task_completion_result_to_payload(result: TaskCompletionResult) -> dict[str,
         "head_sha": result.head_sha,
         "completed": result.completed,
         "claim_released": result.claim_released,
+        "claim_state": result.claim_state,
     }
 
 
@@ -220,6 +292,7 @@ def _proof_from_entries(
     binding: TaskWorkBinding,
     observed_at: datetime,
     require_released: bool = False,
+    allow_expired: bool = False,
 ) -> tuple[TaskIntent, ChangeBinding, Claim, Mapping[str, Any]]:
     _require_current_binding(entries, binding)
     task_entry = _latest_task_entry(entries, binding.task_id)
@@ -265,11 +338,17 @@ def _proof_from_entries(
     state = _claim_state(
         claim, current.updated_at if current.state is TaskState.DONE else observed_at
     )
-    if state is LockState.EXPIRED:
-        raise TaskCompletionError("expired bound claim cannot authorize task completion")
-    if current.state is TaskState.DONE and state is not LockState.RELEASED:
+    excused = state is LockState.EXPIRED and (
+        _expired_claim_record(entries, binding, before_sequence=sequence_limit) is not None
+    )
+    if state is LockState.EXPIRED and not (excused or allow_expired):
+        raise TaskCompletionError(
+            "expired bound claim cannot authorize task completion without a "
+            "recorded check that its scopes were not claimed since"
+        )
+    if current.state is TaskState.DONE and state is not LockState.RELEASED and not excused:
         raise TaskCompletionError("completed task does not have a prior claim release")
-    if require_released and state is not LockState.RELEASED:
+    if require_released and state is not LockState.RELEASED and not excused:
         raise TaskCompletionError("bound claim must be released before task completion")
     reviews = tuple(
         entry.payload
@@ -350,6 +429,61 @@ def _require_current_binding(
     }
     if dict(entry.payload) != expected:
         raise TaskCompletionError("native work binding changed or is malformed")
+
+
+def _expired_claim_record(
+    entries: tuple[LedgerEntry, ...],
+    binding: TaskWorkBinding,
+    *,
+    before_sequence: int | None = None,
+) -> Mapping[str, Any] | None:
+    for entry in reversed(entries):
+        if (
+            entry.kind == EXPIRED_CLAIM_KIND
+            and entry.entity_id == binding.task_id
+            and (before_sequence is None or entry.sequence < before_sequence)
+        ):
+            payload = entry.payload
+            if (
+                payload.get("schema_version") != 1
+                or payload.get("claim_id") != binding.claim_id
+                or payload.get("change_set_id") != binding.change_set_id
+            ):
+                raise TaskCompletionError("stored expired-claim record is malformed")
+            return payload
+    return None
+
+
+def _final_claim_state(entries: tuple[LedgerEntry, ...], binding: TaskWorkBinding) -> str:
+    return "expired" if _expired_claim_record(entries, binding) is not None else "released"
+
+
+def _competing_claims(
+    entries: tuple[LedgerEntry, ...], claim: Claim, *, since: datetime
+) -> list[str]:
+    """Other claims that took an overlapping scope at or after ``since``."""
+    latest: dict[str, Mapping[str, Any]] = {}
+    for entry in entries:
+        if entry.kind == "claim" and entry.entity_id != claim.id:
+            latest[entry.entity_id] = entry.payload
+    competing = []
+    for claim_id, payload in sorted(latest.items()):
+        try:
+            other = claim_from_payload(payload)
+        except (ClaimServiceError, ValueError) as error:
+            raise TaskCompletionError(str(error)) from error
+        for lock in other.locks:
+            taken = [lock.acquired_at] + [
+                event.occurred_at
+                for event in lock.events
+                if event.kind in (LockEventKind.ACQUIRED, LockEventKind.REACQUIRED)
+            ]
+            if max(taken) >= since and any(
+                scopes_overlap(lock.scope, mine.scope) for mine in claim.locks
+            ):
+                competing.append(claim_id)
+                break
+    return competing
 
 
 def _claim_state(claim: Claim, observed_at: datetime) -> LockState:

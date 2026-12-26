@@ -91,6 +91,18 @@ Repeating the same command is safe; repeating it with a different Change Set,
 target, actor or reason is refused. The HTTP kanban projection reports the link
 with `binding_state: "reconciled"` and `claim_id: null`.
 
+## Completing work whose claim expired
+
+`task complete` normally releases the task's still-active claim. If the claim's
+lease lapsed before the work merged, completion still works, but only when
+**no other claim has taken an overlapping scope since the lease expired**, and
+the usual proof holds (merged Change Set, releasable review at the exact
+head). It then records a `task_completion_expired_claim` entry naming the
+claim, its expiry time, the head and the review before marking the task
+`done`. The result reports `"claim_state": "expired"` rather than claiming a
+release. If someone else claimed those scopes in the meantime, completion is
+refused until that work is reconciled.
+
 ## Color
 
 Color is enabled only for a real terminal. Precedence, highest first:
