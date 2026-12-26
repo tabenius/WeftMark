@@ -90,7 +90,7 @@ def setup(tmp_path: Path):
     return tasks, workspace, claims, workflow, task_claims, ledger, service
 
 
-def prove_merged(repo: Path, workspace, workflow) -> None:
+def prove_merged(repo: Path, workspace, workflow, *, after: datetime = NOW) -> None:
     workflow.run_evidence(
         "native-work-cs",
         CommandEvidenceRequest(
@@ -99,25 +99,25 @@ def prove_merged(repo: Path, workspace, workflow) -> None:
             argv=(sys.executable, "-c", "pass"),
             cwd=str(repo),
         ),
-        observed_at=NOW + timedelta(seconds=2),
+        observed_at=after + timedelta(seconds=2),
     )
     workflow.review(
         "native-work-cs",
         decision_id="review-ready",
         author_id="reviewer",
         required_kinds=(EvidenceKind.TEST,),
-        decided_at=NOW + timedelta(seconds=3),
+        decided_at=after + timedelta(seconds=3),
     )
     lifecycle = LifecycleService(workspace, workflow)
     lifecycle.transition(
         "native-work-cs",
         state=ChangeSetState.REVIEW,
-        transitioned_at=NOW + timedelta(seconds=4),
+        transitioned_at=after + timedelta(seconds=4),
     )
     lifecycle.transition(
         "native-work-cs",
         state=ChangeSetState.MERGED,
-        transitioned_at=NOW + timedelta(seconds=5),
+        transitioned_at=after + timedelta(seconds=5),
     )
 
 
@@ -194,36 +194,41 @@ def test_completion_accepts_expired_claim_nobody_claimed_since_and_records_it(
     assert payload["review_id"] == "review-ready"
 
 
-def test_completion_refuses_expired_claim_whose_scope_was_claimed_since(
-    tmp_path: Path,
-) -> None:
-    tasks, workspace, claims, workflow, _, ledger, service = setup(tmp_path)
-    prove_merged(tmp_path, workspace, workflow)
-    later = NOW + timedelta(hours=1, minutes=30)
+def _other_claim(workspace, claims, at: datetime) -> None:
     workspace.create_change_set(
         id="other-cs",
         goal="someone else's work",
         base_revision="HEAD",
         scopes=(Scope.file("README.md"),),
-        created_at=later,
+        created_at=at,
     )
     claims.acquire(
         "other-cs",
         id="other-claim",
         agent_id="worker-2",
         session_id="session-2",
-        acquired_at=later,
+        acquired_at=at,
         lease_seconds=600,
     )
     claims.release(
         "other-claim",
         agent_id="worker-2",
         session_id="session-2",
-        released_at=later + timedelta(minutes=5),
+        released_at=at + timedelta(minutes=5),
         reason="done elsewhere",
     )
 
-    with pytest.raises(TaskCompletionError, match="claimed since by other-claim"):
+
+def test_completion_refuses_expired_claim_whose_scope_was_claimed_before_merge(
+    tmp_path: Path,
+) -> None:
+    tasks, workspace, claims, workflow, _, ledger, service = setup(tmp_path)
+    # Lease expires at NOW+1h; someone claims README.md while nobody owns it,
+    # and only then does the work merge.
+    _other_claim(workspace, claims, NOW + timedelta(hours=1, minutes=30))
+    prove_merged(tmp_path, workspace, workflow, after=NOW + timedelta(hours=1, minutes=40))
+
+    with pytest.raises(TaskCompletionError, match="claimed before the merge by other-claim"):
         service.complete(
             "native-work",
             actor_id="worker-1",
@@ -232,6 +237,26 @@ def test_completion_refuses_expired_claim_whose_scope_was_claimed_since(
         )
     assert tasks.require("native-work").state is TaskState.IN_PROGRESS
     assert not [e for e in ledger.snapshot() if e.kind == EXPIRED_CLAIM_KIND]
+
+
+def test_claims_taken_after_the_merge_do_not_block_expired_claim_completion(
+    tmp_path: Path,
+) -> None:
+    tasks, workspace, claims, workflow, _, ledger, service = setup(tmp_path)
+    prove_merged(tmp_path, workspace, workflow)  # merged at NOW+5s, lease alive
+    _other_claim(workspace, claims, NOW + timedelta(hours=1, minutes=30))
+
+    result = service.complete(
+        "native-work",
+        actor_id="worker-1",
+        reason="merged before the lease lapsed",
+        completed_at=NOW + timedelta(hours=2),
+    )
+
+    assert (result.completed, result.claim_state) == (True, "expired")
+    record = next(e for e in ledger.snapshot() if e.kind == EXPIRED_CLAIM_KIND)
+    assert record.payload["merged_at"] == (NOW + timedelta(seconds=5)).isoformat()
+    assert tasks.require("native-work").state is TaskState.DONE
 
 
 def test_completion_accepts_matching_released_claim_and_rejects_changed_retry(

@@ -189,23 +189,28 @@ class TaskCompletionService:
         review_id: str,
         checked_at: datetime,
     ) -> None:
-        """Accept an expired lease only when nobody claimed its scopes since.
+        """Accept an expired lease only when nobody claimed its scopes meanwhile.
 
         A lease that lapsed before merge proves nothing was *held*; it is still
         the only claim this work ever had. Completion may close it if no other
-        claim acquired an overlapping scope from the moment it expired, and it
-        records that exception durably instead of pretending a release.
+        claim acquired an overlapping scope while the work was unowned — from
+        the moment the lease expired until the Change Set was marked merged. A
+        claim taken after the merge cannot have changed the merged head. The
+        exception is recorded durably instead of pretending a release.
         """
         expired_at = max(lock.expires_at for lock in claim.locks)
         for _ in range(8):
             entries = self._ledger.snapshot()
             if _expired_claim_record(entries, binding) is not None:
                 return
-            competing = _competing_claims(entries, claim, since=expired_at)
+            merged_at = _merged_at(entries, binding.change_set_id)
+            competing = _competing_claims(
+                entries, claim, since=expired_at, until=merged_at
+            )
             if competing:
                 raise TaskCompletionError(
-                    "bound claim expired and its scopes were claimed since by "
-                    + ", ".join(competing)
+                    "bound claim expired and its scopes were claimed before the "
+                    "merge by " + ", ".join(competing)
                     + "; that work must be reconciled before completion"
                 )
             expected = entries[-1].digest if entries else LEDGER_GENESIS_DIGEST
@@ -219,6 +224,7 @@ class TaskCompletionService:
                         "change_set_id": binding.change_set_id,
                         "claim_id": binding.claim_id,
                         "expired_at": expired_at.isoformat(),
+                        "merged_at": merged_at.isoformat(),
                         "head_sha": head_sha,
                         "review_id": review_id,
                         "competing_claims": [],
@@ -458,10 +464,28 @@ def _final_claim_state(entries: tuple[LedgerEntry, ...], binding: TaskWorkBindin
     return "expired" if _expired_claim_record(entries, binding) is not None else "released"
 
 
+def _merged_at(entries: tuple[LedgerEntry, ...], change_set_id: str) -> datetime:
+    """When the Change Set was first recorded as merged (merged is terminal for
+    completion, and snapshots keep only the latest update time)."""
+    for entry in entries:
+        if entry.kind == "changeset" and entry.entity_id == change_set_id:
+            try:
+                binding = binding_from_payload(entry.payload)
+            except ValueError as error:
+                raise TaskCompletionError(str(error)) from error
+            if binding.change_set.state is ChangeSetState.MERGED:
+                return binding.change_set.updated_at
+    raise TaskCompletionError("task completion requires the bound Change Set to be merged")
+
+
 def _competing_claims(
-    entries: tuple[LedgerEntry, ...], claim: Claim, *, since: datetime
+    entries: tuple[LedgerEntry, ...],
+    claim: Claim,
+    *,
+    since: datetime,
+    until: datetime,
 ) -> list[str]:
-    """Other claims that took an overlapping scope at or after ``since``."""
+    """Other claims that took an overlapping scope in ``[since, until)``."""
     latest: dict[str, Mapping[str, Any]] = {}
     for entry in entries:
         if entry.kind == "claim" and entry.entity_id != claim.id:
@@ -478,7 +502,7 @@ def _competing_claims(
                 for event in lock.events
                 if event.kind in (LockEventKind.ACQUIRED, LockEventKind.REACQUIRED)
             ]
-            if max(taken) >= since and any(
+            if any(since <= at < until for at in taken) and any(
                 scopes_overlap(lock.scope, mine.scope) for mine in claim.locks
             ):
                 competing.append(claim_id)
