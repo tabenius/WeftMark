@@ -101,7 +101,8 @@ async def _empty_list_offers_the_tour_and_tour_pages_safely():
         await pilot.press("question_mark")
         await pilot.pause()
         assert isinstance(app.screen, TextInspectorScreen)
-        assert "n: Next" in str(app.screen.query_one("#inspector", Static).render())
+        help_rows = str(app.screen.query_one("#inspector", Static).render()).splitlines()
+        assert ["n", "/", "l", "/", "→", "Next"] in [line.split() for line in help_rows]
         await pilot.press("h")
         await pilot.pause()
         await pilot.press("h")
