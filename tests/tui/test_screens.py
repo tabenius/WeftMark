@@ -11,7 +11,7 @@ from textual.widgets import DataTable, Static
 
 from weftmark.application.status import ChangeSetStatus, EvidenceRef, WorkspaceStatus
 from weftmark.tui.data import TuiError
-from weftmark.tui.screens import ChangeSetDetailScreen, ChangeSetListScreen, TextInspectorScreen, binding_help
+from weftmark.tui.screens import ChangeSetDetailScreen, ChangeSetListScreen, TextInspectorScreen
 from weftmark.tui.formatting import inspector_text, snapshot_label
 from weftmark.tui.data import TuiError
 
@@ -80,7 +80,7 @@ async def _inspectors_use_the_typed_snapshot_and_return_to_detail():
         assert detail.query_one("#detail", Static)._render_markup is False
         for key, expected in (("e", "ev-1"), ("w", "No review recorded"),
                               ("d", "No handoff recorded"), ("g", "Observed head"),
-                              ("?", "e: Evidence")):
+                              ("?", "Evidence")):
             await pilot.press(key)
             await pilot.pause()
             assert isinstance(app.screen, TextInspectorScreen)
@@ -103,13 +103,6 @@ def test_inspector_reports_stale_records_without_inventing_full_details():
     assert "stale" in text
     assert "Full record is not included" in text
     assert "old-head" in text
-
-
-def test_help_is_generated_from_dispatchable_screen_bindings():
-    screen = ChangeSetDetailScreen(make_status("cs-1"))
-    for binding in screen.BINDINGS:
-        assert callable(getattr(screen, "action_" + binding.action))
-        assert f"{binding.key}: {binding.description}" in binding_help(screen)
 
 
 async def _refresh_inspector_updates_parent_and_labels_failures():

@@ -22,6 +22,9 @@ from weftmark.adapters.runtime_status import runtime_text
 
 
 class ChangeSetListScreen(Screen):
+    HELP_TITLE = "Change Set list"
+    # The focused table dispatches Enter itself; it opens the row like `l`.
+    HELP_ALIASES = {"select_cursor": "select"}
     BINDINGS = [
         Binding("j", "cursor_down", "Down", show=False),
         Binding("k", "cursor_up", "Up", show=False),
@@ -91,7 +94,7 @@ class ChangeSetListScreen(Screen):
         self.app.push_screen(RuntimeScreen())
 
     def action_help(self) -> None:
-        self.app.push_screen(TextInspectorScreen(binding_help(self)))
+        self.app.push_screen(HelpScreen(self))
 
     def action_tutorial(self) -> None:
         self.app.push_screen(TutorialScreen())
@@ -105,9 +108,11 @@ class ChangeSetListScreen(Screen):
 
 
 class ChangeSetDetailScreen(Screen):
+    HELP_TITLE = "Change Set detail"
     BINDINGS = [
-        Binding("h", "back", "Back", show=True),
-        Binding("escape", "back", "Back", show=False),
+        Binding("h,escape", "back", "Back", show=True),
+        # Priority so the scroll view's own left/right never swallow it.
+        Binding("left", "back", "Back", show=False, priority=True),
         Binding("s", "system", "System / signing", show=True),
         Binding("r", "refresh", "Refresh snapshot", show=True),
         Binding("e", "evidence", "Evidence", show=True),
@@ -134,7 +139,7 @@ class ChangeSetDetailScreen(Screen):
         self.app.push_screen(RuntimeScreen())
 
     def action_help(self) -> None:
-        self.app.push_screen(TextInspectorScreen(binding_help(self)))
+        self.app.push_screen(HelpScreen(self))
 
     def action_evidence(self) -> None:
         self.app.push_screen(StatusInspectorScreen(self, "evidence"))
@@ -166,12 +171,74 @@ class ChangeSetDetailScreen(Screen):
         self.app.exit()
 
 
+# Bindings the dispatcher resolves but a reader of this reviewer never needs:
+# focus cycling, copy, and horizontal moves on a row cursor.
+_HELP_NOISE = frozenset({
+    "app.focus_next", "app.focus_previous", "screen.copy_text",
+    "cursor_left", "cursor_right", "page_left", "page_right",
+    "scroll_left", "scroll_right",
+})
+# Textual's own description is just "palette".
+_HELP_DESCRIPTIONS = {"command_palette": "Command palette"}
+
+
 def binding_help(screen: Screen) -> str:
-    """The same bindings drive dispatch, footer and contextual help."""
-    return "Read-only reviewer bindings\n\n" + "\n".join(
-        f"{binding.key}: {binding.description}" for binding in screen.BINDINGS
-        if isinstance(binding, Binding)
+    """Help from the bindings the dispatcher will actually resolve.
+
+    ``active_bindings`` is Textual's own resolution order — focused widget,
+    then screen, then app — so this cannot advertise a key that does nothing
+    or omit one that does. A widget binding whose action the screen also binds
+    (or aliases) joins the screen's row rather than repeating it.
+    """
+    app = screen.app
+    aliases: dict[str, str] = getattr(screen, "HELP_ALIASES", {})
+    own = {b.action for b in screen.BINDINGS if isinstance(b, Binding)}
+    groups: dict[str, dict[str, tuple[list[str], str]]] = {
+        "This screen": {}, "In the list": {}, "Scrolling": {}, "Everywhere": {},
+    }
+    # The screen's own key leads its row: "l / enter", not "enter / l".
+    ordered = sorted(
+        screen.active_bindings.values(),
+        key=lambda active: (
+            0 if active.node is screen else 2 if active.node is app else 1,
+            active.binding.priority,  # hidden arrow aliases trail the visible key
+        ),
     )
+    for active in ordered:
+        binding = active.binding
+        if not active.enabled or binding.action in _HELP_NOISE:
+            continue
+        action = aliases.get(binding.action, binding.action)
+        if active.node is app:
+            group = "Everywhere"
+        elif active.node is screen or action in own:
+            group = "This screen"
+        else:
+            group = "In the list" if isinstance(active.node, DataTable) else "Scrolling"
+        keys, description = groups[group].setdefault(
+            action,
+            (
+                [],
+                _HELP_DESCRIPTIONS.get(action)
+                or binding.description
+                or action.replace("_", " ").capitalize(),
+            ),
+        )
+        label = app.get_key_display(binding)
+        if label not in keys:
+            keys.append(label)
+    title = getattr(screen, "HELP_TITLE", type(screen).__name__)
+    lines = [f"Keys: {title}", "Read-only: nothing here changes the ledger, Git or a forge."]
+    for group, rows in groups.items():
+        if not rows:
+            continue
+        width = max(len(" / ".join(keys)) for keys, _ in rows.values())
+        lines += ["", group]
+        lines += [
+            f"  {' / '.join(keys).ljust(width)}  {description}"
+            for keys, description in rows.values()
+        ]
+    return "\n".join(lines)
 
 
 def binding_keys(*screens: type[Screen]) -> dict[str, str]:
@@ -197,12 +264,15 @@ class TutorialScreen(Screen):
     """A read-only tour of the CLI loop this reviewer observes."""
 
     BINDINGS = [
-        Binding("n", "next", "Next", show=True),
+        Binding("n,l", "next", "Next", show=True),
+        Binding("right", "next", "Next", show=False, priority=True),
         Binding("p", "previous", "Previous", show=True),
         Binding("?", "help", "Help", show=True),
         Binding("h,escape", "back", "Back", show=True),
+        Binding("left", "back", "Back", show=False, priority=True),
         Binding("q", "quit", "Quit", show=True),
     ]
+    HELP_TITLE = "Guided tour"
 
     def __init__(self) -> None:
         super().__init__()
@@ -231,7 +301,7 @@ class TutorialScreen(Screen):
         self._show(self._index - 1)
 
     def action_help(self) -> None:
-        self.app.push_screen(TextInspectorScreen(binding_help(self)))
+        self.app.push_screen(HelpScreen(self))
 
     def action_back(self) -> None:
         self.app.pop_screen()
@@ -243,7 +313,13 @@ class TutorialScreen(Screen):
 class TextInspectorScreen(Screen):
     """Inert text from the existing status snapshot, not a mutation surface."""
 
-    BINDINGS = [Binding("h,escape", "back", "Back"), Binding("q", "quit", "Quit")]
+    HELP_TITLE = "Inspector"
+    BINDINGS = [
+        Binding("?", "help", "Help"),
+        Binding("h,escape", "back", "Back"),
+        Binding("left", "back", "Back", show=False, priority=True),
+        Binding("q", "quit", "Quit"),
+    ]
 
     def __init__(self, text: str) -> None:
         super().__init__()
@@ -254,6 +330,9 @@ class TextInspectorScreen(Screen):
         yield VerticalScroll(Static(self._text, id="inspector", markup=False))
         yield Footer()
 
+    def action_help(self) -> None:
+        self.app.push_screen(HelpScreen(self))
+
     def action_back(self) -> None:
         self.app.pop_screen()
 
@@ -261,8 +340,22 @@ class TextInspectorScreen(Screen):
         self.app.exit()
 
 
+class HelpScreen(TextInspectorScreen, inherit_bindings=False):
+    """Keys for the screen beneath it; offers no further help of its own."""
+
+    HELP_TITLE = "Help"
+    BINDINGS = [
+        Binding("h,escape", "back", "Back"),
+        Binding("left", "back", "Back", show=False, priority=True),
+        Binding("q", "quit", "Quit"),
+    ]
+
+    def __init__(self, screen: Screen) -> None:
+        super().__init__(binding_help(screen))
+
+
 class StatusInspectorScreen(TextInspectorScreen):
-    BINDINGS = [Binding("r", "refresh", "Refresh snapshot"), *TextInspectorScreen.BINDINGS]
+    BINDINGS = [Binding("r", "refresh", "Refresh snapshot")]  # plus inherited
 
     def __init__(self, detail: ChangeSetDetailScreen, view: str) -> None:
         self._detail = detail
@@ -277,8 +370,14 @@ class StatusInspectorScreen(TextInspectorScreen):
 
 class RuntimeScreen(Screen):
     """Read-only snapshot and human signing instructions, no service mutation."""
-    BINDINGS = [Binding("r", "refresh", "Refresh"), Binding("h,escape", "back", "Back"),
-                Binding("q", "quit", "Quit")]
+    HELP_TITLE = "System / signing"
+    BINDINGS = [
+        Binding("r", "refresh", "Refresh"),
+        Binding("?", "help", "Help"),
+        Binding("h,escape", "back", "Back"),
+        Binding("left", "back", "Back", show=False, priority=True),
+        Binding("q", "quit", "Quit"),
+    ]
 
     @staticmethod
     def text() -> str:
@@ -299,6 +398,9 @@ class RuntimeScreen(Screen):
 
     def action_refresh(self) -> None:
         self.query_one("#runtime", Static).update(self.text())
+
+    def action_help(self) -> None:
+        self.app.push_screen(HelpScreen(self))
 
     def action_back(self) -> None:
         self.app.pop_screen()
