@@ -104,3 +104,38 @@ tasks:
         command: python -m pytest -q tests/tui
     notes: >
       The original draft is preserved verbatim on branch feat/tui-help-tutorial.
+
+  - slug: tui-legend-help
+    title: TUI help and legend built from the bindings the dispatcher resolves
+    status: in_progress
+    priority: P2
+    depends:
+      - tui-tutorial
+    purpose: >
+      Contextual help listed only a screen's own bindings as raw key names such
+      as question_mark. It omitted the arrows, Enter and paging keys the focused
+      list handles and the app-level quit and command palette, so the keys a
+      newcomer tries first were missing. Help was unreachable from inspectors,
+      and arrows did not mirror h and l.
+    scope:
+      files:
+        - src/weftmark/tui/screens.py
+        - tests/tui/test_help.py
+        - tests/tui/test_screens.py
+        - tests/tui/test_tutorial.py
+        - tasks/87-cli-ergonomics.weft.yml
+      contracts:
+        - surface:tui-review
+    deliverables:
+      - Help generated from Textual active bindings, grouped by screen, focused widget and app, with display key names.
+      - Help reachable from every screen except help itself; left and right mirror h and l.
+    accept:
+      - Every binding on every screen, including inherited ones, has a callable action and a description.
+      - Help lists the focused list's Enter and arrows beside the screen keys that share their action.
+    negative:
+      - No key list is maintained by hand outside binding tables.
+      - Help never nests help.
+    evidence:
+      - kind: test
+        required: true
+        command: python -m pytest -q tests/tui
