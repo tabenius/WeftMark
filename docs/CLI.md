@@ -111,6 +111,36 @@ the shuttle accent. State words (`passed`, `failed`, `ready`, `changes_requested
 JSON document per invocation. `FORCE_COLOR=1 weftmark --json status | jq .` is
 safe. State transitions write to stdout; diagnostics write to stderr.
 
+## Terminal reviewer: themes, glyphs and settings
+
+`weftmark tui` (or `weftmark-tui`) uses the ragbaz terminal themes from the
+design system: `ragbaz` (warm sepia, the default), `ragbaz-night`,
+`ragbaz-white` and `mono` (no colour; bold, dim and reverse only). The default
+setting `auto` picks `mono` wherever the CLI would print without colour —
+`NO_COLOR`, `WEFTMARK_COLOR=never`, `TERM=dumb` or no terminal — and `ragbaz`
+otherwise. Choosing a theme explicitly overrides `NO_COLOR`, as no-color.org
+asks of per-instance settings.
+
+Glyphs narrow from Nerd Font to Unicode to ASCII. Nerd Font is **opt-in and
+never detected**, because column widths that move when a font changes are
+worse than plainer glyphs. Readiness is always glyph + word + colour, and the
+selected row has a gutter marker as well as reverse video, so `mono` and logs
+lose nothing.
+
+Settings resolve low to high, and each value remembers its source:
+
+| Layer | Theme | Nerd Font |
+| --- | --- | --- |
+| default | `auto` | off |
+| config file `$XDG_CONFIG_HOME/ragbaz/weftmark.toml` (`~/.config/...`) | `[ui] theme = "..."` | `[ui] nerd_font = true` |
+| environment | `WEFTMARK_THEME` | `RAGBAZ_NERD_FONT=1` (`0` turns it off) |
+| flags | `--theme NAME` | `--nerd-font` / `--no-nerd-font` |
+| in the TUI | press `o`, then cycle | press `o`, then toggle |
+
+Unknown keys in the config file are an error, not a warning. Changes made in
+the TUI apply at once and are written to the config file only when you save on
+the Settings screen; press `?` there (or on any screen) for its keys.
+
 ## Pager and editor
 
 ```bash

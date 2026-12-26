@@ -56,6 +56,7 @@ signing-workflow = "registry-candidate.yml"
 
 [tool.setuptools.package-data]
 "weftmark.adapters" = ["sql/*.sql"]
+"weftmark._vendor" = ["vendor.lock.json"]
 
 [dependency-groups]
 # Keep compatible with requirements-docs.txt for pip-based consumers.

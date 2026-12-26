@@ -131,6 +131,7 @@ from weftmark.application.task_completion import (
     TaskCompletionService,
     task_completion_result_to_payload,
 )
+from weftmark.tui.settings import add_tui_arguments
 from weftmark.application.task_reconciliation import (
     TaskReconciliationError,
     TaskReconciliationService,
@@ -205,7 +206,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("status", help="summarize current local workspace records")
-    commands.add_parser("tui", help="open the interactive terminal reviewer")
+    tui = commands.add_parser("tui", help="open the interactive terminal reviewer")
+    add_tui_arguments(tui)
 
     completion = commands.add_parser(
         "completion", help="print a shell completion script (bash or fish)"
@@ -838,7 +840,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            return run_tui(args.repo, args.ledger, json_output=args.json)
+            return run_tui(
+                args.repo,
+                args.ledger,
+                json_output=args.json,
+                theme=args.theme,
+                nerd_font=args.nerd_font,
+            )
         git = LocalGit(args.repo)
         repository = git.repository()
         ledger_path = _ledger_path(args.ledger, repository.id)

@@ -6,10 +6,18 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.screen import Screen
+from rich.text import Text
 from textual.widgets import DataTable, Footer, Header, Static
 
 from weftmark.application.status import ChangeSetStatus
 from weftmark.tui.data import TuiError
+from weftmark.tui.settings import (
+    THEME_CHOICES,
+    SettingsError,
+    config_path,
+    glyph,
+    save_settings,
+)
 from weftmark.tui.formatting import (
     detail_text,
     evidence_summary,
@@ -50,25 +58,54 @@ class ChangeSetListScreen(Screen):
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
         table.cursor_type = "row"
-        table.add_columns("Change Set", "State", "Readiness", "Evidence", "Claim", "Blockers")
+        # The gutter carries the selection marker: reverse video alone fails
+        # in poor terminals and vanishes in a log (two signals, always).
+        table.add_column(" ", key="marker", width=1)
+        columns = table.add_columns("Change Set", "State", "Readiness", "Evidence", "Claim", "Blockers")
+        self._readiness_column = columns[2]
+        self._statuses: tuple[ChangeSetStatus, ...] = ()
+        self._marked: str | None = None
         self.set_statuses(self._initial_statuses)
 
+    def restyle(self) -> None:
+        """Re-render glyphs and status colours in place after a settings
+        change, so the cursor and scroll position stay where the user left them."""
+        table = self.query_one(DataTable)
+        for row_id, status in self._by_id.items():
+            table.update_cell(row_id, self._readiness_column, readiness_cell(self, status.readiness))
+        self._mark(self._marked)
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        self._mark(None if event.row_key is None else str(event.row_key.value))
+
+    def _mark(self, row_id: str | None) -> None:
+        table = self.query_one(DataTable)
+        for key, value in ((self._marked, " "), (row_id, screen_glyph(self, "marker_select"))):
+            if key is not None and key in self._by_id:
+                table.update_cell(key, "marker", value)
+        self._marked = row_id
+
     def set_statuses(self, statuses: tuple[ChangeSetStatus, ...]) -> None:
+        self._statuses = statuses
+        self._marked = None
         ordered = sort_statuses(statuses)
         self._by_id = {status.id: status for status in ordered}
         table = self.query_one(DataTable)
         table.clear()
         for status in ordered:
             table.add_row(
+                " ",
                 status.id,
                 status.lifecycle_state,
-                status.readiness,
+                readiness_cell(self, status.readiness),
                 evidence_summary(status),
                 ", ".join(status.active_claim_ids) or "unclaimed",
                 str(len(status.scope_collisions)),
                 key=status.id,
             )
         self.query_one("#empty-message", Static).display = not ordered
+        if ordered:
+            self._mark(str(ordered[min(table.cursor_row, len(ordered) - 1)].id))
 
     def action_cursor_down(self) -> None:
         self.query_one(DataTable).action_cursor_down()
@@ -182,6 +219,21 @@ _HELP_NOISE = frozenset({
 _HELP_DESCRIPTIONS = {"command_palette": "Command palette"}
 
 
+_ASCII_KEYS = {"↑": "up", "↓": "down", "←": "left", "→": "right", "⏎": "enter"}
+_NERD_KEYS = {"↑": "arrow_up", "↓": "arrow_dn"}
+
+
+def key_label(app, binding: Binding) -> str:
+    """Textual's display name, narrowed to the active glyph set."""
+    label = app.get_key_display(binding)
+    mode = getattr(app, "glyph_mode", "unicode")
+    if mode == "ascii":
+        return _ASCII_KEYS.get(label, label)
+    if mode == "nerd" and label in _NERD_KEYS:
+        return glyph(_NERD_KEYS[label], mode)
+    return label
+
+
 def binding_help(screen: Screen) -> str:
     """Help from the bindings the dispatcher will actually resolve.
 
@@ -224,7 +276,7 @@ def binding_help(screen: Screen) -> str:
                 or action.replace("_", " ").capitalize(),
             ),
         )
-        label = app.get_key_display(binding)
+        label = key_label(app, binding)
         if label not in keys:
             keys.append(label)
     title = getattr(screen, "HELP_TITLE", type(screen).__name__)
@@ -239,6 +291,27 @@ def binding_help(screen: Screen) -> str:
             for keys, description in rows.values()
         ]
     return "\n".join(lines)
+
+
+def screen_glyph(screen: Screen, key: str) -> str:
+    """A glyph from the active set: Nerd Font only on request, else narrowed."""
+    return glyph(key, getattr(screen.app, "glyph_mode", "unicode"))
+
+
+# Readiness is glyph + word + colour, so it survives mono and a log.
+_READINESS = {
+    "ready": ("check", "success"),
+    "ready_with_follow_up": ("check", "success"),
+    "unreviewed": ("dot_empty", None),
+    "stale": ("warn", "warning"),
+}
+
+
+def readiness_cell(screen: Screen, readiness: str) -> Text:
+    key, colour = _READINESS.get(readiness, ("cross", "error"))
+    theme = screen.app.current_theme
+    style = getattr(theme, colour) if colour and theme is not None else None
+    return Text(f"{screen_glyph(screen, key)} {readiness}", style=style or "")
 
 
 def binding_keys(*screens: type[Screen]) -> dict[str, str]:
@@ -366,6 +439,95 @@ class StatusInspectorScreen(TextInspectorScreen):
         refreshed = self._detail.action_refresh()
         prefix = "" if refreshed else "Refresh failed; retained old snapshot.\n\n"
         self.query_one("#inspector", Static).update(prefix + inspector_text(self._detail._status, self._view))
+
+
+class SettingsScreen(Screen):
+    """Theme and glyph choices, each shown with where its value came from."""
+
+    HELP_TITLE = "Settings"
+    BINDINGS = [
+        Binding("c", "cycle_theme", "Next theme", show=True),
+        Binding("n", "toggle_nerd_font", "Nerd Font on/off", show=True),
+        Binding("w", "save", "Save", show=True),
+        Binding("?", "help", "Help", show=True),
+        Binding("h,escape", "back", "Back", show=True),
+        Binding("left", "back", "Back", show=False, priority=True),
+        Binding("q", "quit", "Quit", show=True),
+    ]
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield VerticalScroll(Static(self.text(), id="settings", markup=False))
+        yield Footer()
+
+    def text(self) -> str:
+        app = self.app
+        settings = app.settings  # type: ignore[attr-defined]
+        keys = binding_keys(SettingsScreen)
+        theme = settings.theme
+        if theme == THEME_CHOICES[0]:
+            theme = f"auto, now {app.effective_theme}"  # type: ignore[attr-defined]
+        samples = " ".join(
+            screen_glyph(self, key) for key in ("check", "warn", "cross", "dot_empty", "marker_select", "ellipsis")
+        )
+        path = config_path(getattr(app, "_env", None))
+        rows = (
+            ("Theme", theme, settings.origins["theme"]),
+            ("Nerd Font", "on" if settings.nerd_font else "off", settings.origins["nerd_font"]),
+            ("Glyphs", f"{app.glyph_mode}  {samples}", "from Nerd Font and terminal encoding"),  # type: ignore[attr-defined]
+            ("Config file", str(path), "exists" if path.is_file() else "not written yet"),
+        )
+        width = max(len(label) for label, _, _ in rows)
+        lines = ["Settings", ""]
+        lines += [f"{label.ljust(width)}  {value}   ({origin})" for label, value, origin in rows]
+        lines += [
+            "",
+            f"{keys['cycle_theme']}: next theme ({' / '.join(THEME_CHOICES)}). "
+            "auto picks mono when NO_COLOR, WEFTMARK_COLOR=never or TERM=dumb is set.",
+            f"{keys['toggle_nerd_font']}: Nerd Font glyphs on/off (needs a patched font; never detected).",
+            f"Changes apply now; {keys['save']} saves them to the config file.",
+        ]
+        return "\n".join(lines)
+
+    def _apply(self, **values: object) -> None:
+        app = self.app
+        app.apply_settings(app.settings.changed(**values))  # type: ignore[attr-defined]
+        for screen in app.screen_stack:
+            restyle = getattr(screen, "restyle", None)
+            if restyle is not None:
+                restyle()
+        self.query_one("#settings", Static).update(self.text())
+
+    def action_cycle_theme(self) -> None:
+        current = THEME_CHOICES.index(self.app.settings.theme)  # type: ignore[attr-defined]
+        self._apply(theme=THEME_CHOICES[(current + 1) % len(THEME_CHOICES)])
+
+    def action_toggle_nerd_font(self) -> None:
+        self._apply(nerd_font=not self.app.settings.nerd_font)  # type: ignore[attr-defined]
+
+    def action_save(self) -> None:
+        app = self.app
+        try:
+            path = save_settings(app.settings, getattr(app, "_env", None))  # type: ignore[attr-defined]
+        except (OSError, SettingsError) as error:
+            self.notify(f"Not saved: {error}", severity="error")
+            return
+        origin = f"config file {path}"
+        app.settings = type(app.settings)(  # type: ignore[attr-defined]
+            app.settings.theme, app.settings.nerd_font,  # type: ignore[attr-defined]
+            {"theme": origin, "nerd_font": origin},
+        )
+        self.notify(f"Saved to {path}")
+        self.query_one("#settings", Static).update(self.text())
+
+    def action_help(self) -> None:
+        self.app.push_screen(HelpScreen(self))
+
+    def action_back(self) -> None:
+        self.app.pop_screen()
+
+    def action_quit(self) -> None:
+        self.app.exit()
 
 
 class RuntimeScreen(Screen):

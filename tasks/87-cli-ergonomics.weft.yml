@@ -139,3 +139,43 @@ tasks:
       - kind: test
         required: true
         command: python -m pytest -q tests/tui
+
+  - slug: tui-themes
+    title: ragbaz themes, Nerd Font toggle, automatic mono and settings in the TUI
+    status: in_progress
+    priority: P2
+    depends:
+      - tui-legend-help
+    purpose: >
+      The terminal reviewer ran on Textual defaults: none of the ragbaz terminal
+      themes, no glyph policy or Nerd Font option, no colourless mode for
+      NO_COLOR or dumb terminals, status shown by word alone, and no settings.
+      The ragbaz design language makes each of those a conformance rule.
+    scope:
+      files:
+        - src/weftmark/_vendor/**
+        - src/weftmark/tui/settings.py
+        - src/weftmark/tui/app.py
+        - src/weftmark/tui/screens.py
+        - src/weftmark/cli/main.py
+        - tests/tui/test_settings.py
+        - docs/CLI.md
+        - pyproject.toml
+        - tasks/87-cli-ergonomics.weft.yml
+      contracts:
+        - surface:tui-review
+        - contract:ragbaz-design-language
+    deliverables:
+      - The design system's generated token module vendored with a hash lock, and Textual themes built only from its roles.
+      - Settings for theme (auto, ragbaz, ragbaz-night, ragbaz-white, mono) and Nerd Font from defaults, config file, environment, flags and the TUI, each with provenance and an explicit save.
+      - Readiness as glyph plus word plus colour, and a gutter selection marker beside reverse video.
+    accept:
+      - auto resolves to mono under NO_COLOR, WEFTMARK_COLOR=never, TERM=dumb or no terminal, and an explicit theme overrides NO_COLOR.
+      - Nerd Font glyphs appear only when requested, and help key names narrow to words in ASCII mode.
+    negative:
+      - No literal colour or glyph in the TUI; the vendored module is never hand-edited.
+      - The base CLI still imports without Textual, and unknown config keys are rejected.
+    evidence:
+      - kind: test
+        required: true
+        command: python -m pytest -q tests/tui tests/architecture
