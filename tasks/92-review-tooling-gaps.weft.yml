@@ -81,3 +81,50 @@ tasks:
     notes: >
       Found while landing tasks/91-release-hardening.weft.yml in PR #59. The
       immediate task text was rephrased; this task fixes the false positive.
+
+  - slug: native-task-reconcile
+    title: Close native tasks whose work merged outside the native claim flow
+    status: in_progress
+    priority: P1
+    depends: []
+    purpose: >
+      Work merged on a Change Set created directly, before native claims existed
+      or by hand, has no native work binding. task complete therefore refuses
+      it, and claiming it retroactively would record a false history. Such
+      tasks stay in progress forever or are closed without proof. Operators need
+      an honest closing path that demands the same durable merge, review and Git
+      proof as completion, minus the claim the work never had.
+    scope:
+      files:
+        - src/weftmark/application/task_reconciliation.py
+        - src/weftmark/application/task_completion.py
+        - src/weftmark/application/status.py
+        - src/weftmark/cli/main.py
+        - tests/application/test_task_reconciliation.py
+        - tests/cli/test_cli_task_reconcile.py
+        - docs/CLI.md
+        - docs/QUICKSTART.md
+        - docs/contracts/kanban-projection-v0.md
+      contracts:
+        - contract:native-task-completion
+        - contract:kanban-projection-v0
+    deliverables:
+      - A task reconcile CLI command backed by a retry-safe reconciliation service.
+      - A task_reconciliation ledger entry naming change set, exact head, review, target ref and SHA, and overlapping scopes.
+      - Status and kanban links with binding_state reconciled and a null claim id.
+    accept:
+      - An in-progress unclaimed task closes against a merged Change Set whose head Git shows is an ancestor of the target ref and whose latest review is releasable at that head.
+      - Repeating the identical command is idempotent and resumes if interrupted between the proof and the task transition.
+    negative:
+      - Refuse tasks with a native work binding, unmerged Change Sets, heads not reachable from the target ref, non-releasable or stale reviews, non-overlapping scopes, non-in-progress tasks, backdated times, and changed intent on retry.
+      - Never fabricate a claim or work binding for reconciled work.
+    evidence:
+      - kind: test
+        required: true
+        command: python -m pytest -q tests/application/test_task_reconciliation.py tests/cli/test_cli_task_reconcile.py tests/application/test_task_completion.py tests/application/test_status.py tests/application/test_kanban_projection.py
+      - kind: review
+        required: true
+        criterion: Refusal rules reviewed against task completion so reconciliation cannot become a weaker bypass.
+    notes: >
+      Closes the gap recorded in the 2026-11-25 handoff. The original draft was
+      salvaged from an uncommitted worktree file and fixed under test.

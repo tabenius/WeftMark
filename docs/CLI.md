@@ -70,6 +70,27 @@ a forge. You make commits yourself with `git`.
 | Local ledger writes | `task *`, `changeset *`, `claim *`, `scope amend`, `evidence run`, `review create`, `handoff create`, `frog *`, `bundle import` | Append records locally only. |
 | Does more than append | `evidence run` executes the command you pass in the worktree; `runtime start` launches a configured agent provider; `ledger attest` signs with your SSH key | Read the help before first use. |
 
+## Closing work that was never claimed
+
+`task complete` closes a task whose work was claimed with `task claim`. Work
+merged on a Change Set created directly — before native claims existed, or by
+hand — has no claim, and inventing one would record a false history. Close it
+with `task reconcile` instead:
+
+```bash
+weftmark task reconcile legacy-work --changeset-id chg-legacy \
+  --target-ref main --reason "merged as PR #41 before native claims"
+```
+
+It refuses unless the task is `in_progress` with no native work binding, the
+Change Set is `merged` in the ledger, Git shows its recorded head is an ancestor
+of `--target-ref` (default `HEAD`), its latest review is releasable at that
+exact head, and a task scope overlaps a Change Set scope. It records a
+`task_reconciliation` entry naming that proof, then marks the task `done`.
+Repeating the same command is safe; repeating it with a different Change Set,
+target, actor or reason is refused. The HTTP kanban projection reports the link
+with `binding_state: "reconciled"` and `claim_id: null`.
+
 ## Color
 
 Color is enabled only for a real terminal. Precedence, highest first:

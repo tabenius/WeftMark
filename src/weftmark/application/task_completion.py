@@ -177,14 +177,16 @@ def task_completion_result_to_payload(result: TaskCompletionResult) -> dict[str,
     }
 
 
-def _current_releasable_review(
+def current_releasable_review(
     reviews: tuple[Mapping[str, Any], ...],
     *,
     change_set_id: str,
     head_sha: str,
+    action: str = "task completion",
 ) -> Mapping[str, Any]:
+    """Return the latest review when it is releasable at exactly ``head_sha``."""
     if not reviews:
-        raise TaskCompletionError("task completion requires a review")
+        raise TaskCompletionError(f"{action} requires a review")
     review = reviews[-1]
     try:
         decision = review["decision"]
@@ -195,12 +197,10 @@ def _current_releasable_review(
         ):
             raise ValueError("review subject mismatch")
         if review["head_sha"] != head_sha or decision["head_sha"] != head_sha:
-            raise TaskCompletionError(
-                "task completion requires an exact-head review"
-            )
+            raise TaskCompletionError(f"{action} requires an exact-head review")
         if not review["is_releasable"] or not policy["is_satisfied"]:
             raise TaskCompletionError(
-                "task completion requires a releasable review with current required evidence"
+                f"{action} requires a releasable review with current required evidence"
             )
         if decision["outcome"] not in {"ready", "ready_with_follow_up"}:
             raise ValueError("releasable review outcome mismatch")
@@ -210,7 +210,7 @@ def _current_releasable_review(
     except TaskCompletionError:
         raise
     except (KeyError, TypeError, ValueError) as error:
-        raise TaskCompletionError("stored completion review is malformed") from error
+        raise TaskCompletionError(f"stored {action} review is malformed") from error
     return review
 
 
@@ -278,7 +278,7 @@ def _proof_from_entries(
         and entry.payload.get("change_set_id") == binding.change_set_id
         and (review_sequence is None or entry.sequence < review_sequence)
     )
-    review = _current_releasable_review(
+    review = current_releasable_review(
         reviews,
         change_set_id=binding.change_set_id,
         head_sha=change_set.latest.head_sha,

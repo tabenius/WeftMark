@@ -56,7 +56,8 @@ one or more provenance sources. Directly-created intent is labelled
 their portable source label and digest; imported Frog assignments, locks, and
 workflow status remain observations and are not projected as native authority.
 
-`task_change_set_links` are derived only from durable native work bindings:
+`task_change_set_links` are derived only from durable native work bindings and
+task reconciliations:
 
 ```json
 {
@@ -66,6 +67,13 @@ workflow status remain observations and are not projected as native authority.
   "binding_state": "completed"
 }
 ```
+
+A task closed by `task reconcile` — work merged on a Change Set that was never
+natively claimed — is linked from its durable `task_reconciliation` record
+instead. Its link has `"binding_state": "reconciled"` and `"claim_id": null`,
+because no claim ever existed. This is an additive value: consumers that do not
+recognise `reconciled` should treat it like `completed` without a claim, never
+invent a claim identifier.
 
 A linked Change Set continues to appear as its own card with lifecycle,
 readiness, evidence, claims, review, and Git observation. Consumers should join

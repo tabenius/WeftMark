@@ -131,6 +131,11 @@ from weftmark.application.task_completion import (
     TaskCompletionService,
     task_completion_result_to_payload,
 )
+from weftmark.application.task_reconciliation import (
+    TaskReconciliationError,
+    TaskReconciliationService,
+    task_reconciliation_result_to_payload,
+)
 from weftmark.application.tasks import (
     TaskService,
     TaskServiceError,
@@ -295,6 +300,21 @@ def build_parser() -> argparse.ArgumentParser:
     task_complete.add_argument("id", help="native task ID")
     task_complete.add_argument("--actor", default="weftmark-cli")
     task_complete.add_argument("--reason", required=True)
+    task_reconcile = task_commands.add_parser(
+        "reconcile",
+        help="close an unclaimed task against merged, reviewed Change Set work",
+    )
+    task_reconcile.add_argument("id", help="native task ID")
+    task_reconcile.add_argument(
+        "--changeset-id", required=True, help="merged Change Set that did the work"
+    )
+    task_reconcile.add_argument(
+        "--target-ref",
+        default="HEAD",
+        help="Git ref the Change Set head must be merged into (default: HEAD)",
+    )
+    task_reconcile.add_argument("--actor", default="weftmark-cli")
+    task_reconcile.add_argument("--reason", required=True)
     task_plan = task_commands.add_parser(
         "plan", help="inspect or import reviewed source-plan intent"
     )
@@ -849,6 +869,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             task_planning, tasks, workspace, claims, ledger
         )
         task_completions = TaskCompletionService(task_claims, claims, ledger)
+        task_reconciliations = TaskReconciliationService(ledger, git)
         plan_imports = PlanImportService(tasks, ledger)
 
         def runtime_workers() -> RuntimeWorkerService:
@@ -939,6 +960,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _emit_native_task_completion(
                 task_completion_result_to_payload(result), json_output=args.json
+            )
+            return 0
+        if args.command == "task" and args.task_command == "reconcile":
+            result = task_reconciliations.reconcile(
+                args.id,
+                change_set_id=args.changeset_id,
+                target_ref=args.target_ref,
+                actor_id=args.actor,
+                reason=args.reason,
+                reconciled_at=_now(),
+            )
+            _emit_native_task_reconciliation(
+                task_reconciliation_result_to_payload(result), json_output=args.json
             )
             return 0
         if args.command == "task" and args.task_command == "list":
@@ -1571,6 +1605,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         TaskError,
         TaskClaimError,
         TaskCompletionError,
+        TaskReconciliationError,
         TaskPlanningError,
         TaskServiceError,
         RuntimeRegistryError,
@@ -1718,6 +1753,18 @@ def _emit_native_task_completion(
     print(f"{action} {payload['task_id']}  {payload['change_set_id']}")
     print(f"  review: {payload['review_id']}  head: {payload['head_sha']}")
     print(f"  claim: {payload['claim_id']}  released:{payload['claim_released']}")
+
+
+def _emit_native_task_reconciliation(
+    payload: dict[str, Any], *, json_output: bool
+) -> None:
+    if json_output:
+        print(json.dumps({"ok": True, "task_reconciliation": payload}, sort_keys=True))
+        return
+    action = "reconciled" if payload["reconciled"] else "already reconciled"
+    print(f"{action} {payload['task_id']}  {payload['change_set_id']}")
+    print(f"  review: {payload['review_id']}  head: {payload['head_sha']}")
+    print(f"  merged into: {payload['target_ref']} ({payload['target_sha']})")
 
 
 def _emit_source_plan_inspection(
