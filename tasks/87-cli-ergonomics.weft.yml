@@ -69,3 +69,38 @@ tasks:
       lock or completion is claimed. Work stays isolated on cli/ergonomics-polish
       with a native task, claim and exact-head evidence until the fleet head is
       back and the dual-run records can be reconciled.
+
+  - slug: tui-tutorial
+    title: Guided tutorial and actionable empty state in the TUI reviewer
+    status: in_progress
+    priority: P2
+    depends: []
+    purpose: >
+      A first-time user who opens weftmark tui on an empty workspace sees an
+      empty table and no path forward. A 2026-10-14 draft tried to add a tour,
+      but it rendered ledger text as markup, read status fields that do not
+      exist, quoted commands and evidence kinds the CLI does not have, and did
+      not parse. The useful idea is kept here and rebuilt on the safe inspectors.
+    scope:
+      files:
+        - src/weftmark/tui/screens.py
+        - src/weftmark/tui/formatting.py
+        - tests/tui/test_tutorial.py
+        - tasks/87-cli-ergonomics.weft.yml
+      contracts:
+        - surface:tui-review
+    deliverables:
+      - A read-only tutorial screen opened from the Change Set list.
+      - An empty-workspace message naming the tour key and the first command.
+    accept:
+      - Every weftmark command the tour quotes parses with the real CLI parser.
+      - Every key the tour names comes from a live binding table, so a rebind changes the tour.
+    negative:
+      - The tour never renders ledger or user text as markup and never mutates the ledger, Git or a forge.
+      - No key name is hand-written outside a binding table.
+    evidence:
+      - kind: test
+        required: true
+        command: python -m pytest -q tests/tui
+    notes: >
+      The original draft is preserved verbatim on branch feat/tui-help-tutorial.
