@@ -16,6 +16,7 @@ from weftmark.application.lifecycle import LifecycleService
 from weftmark.application.local_workflow import LocalWorkflowService
 from weftmark.application.task_claims import TaskClaimService
 from weftmark.application.task_completion import (
+    EXPIRED_CLAIM_KIND,
     TaskCompletionError,
     TaskCompletionService,
 )
@@ -164,11 +165,65 @@ def test_completion_refuses_unmerged_work_without_releasing_claim(
     ) is LockState.ACTIVE
 
 
-def test_completion_refuses_expired_bound_claim(tmp_path: Path) -> None:
-    tasks, workspace, _, workflow, _, _, service = setup(tmp_path)
+def test_completion_accepts_expired_claim_nobody_claimed_since_and_records_it(
+    tmp_path: Path,
+) -> None:
+    tasks, workspace, _, workflow, _, ledger, service = setup(tmp_path)
     prove_merged(tmp_path, workspace, workflow)
+    at = NOW + timedelta(hours=2)
 
-    with pytest.raises(TaskCompletionError, match="expired bound claim"):
+    first = service.complete(
+        "native-work", actor_id="worker-1", reason="merged after lease lapsed", completed_at=at
+    )
+    repeated = service.complete(
+        "native-work",
+        actor_id="worker-1",
+        reason="merged after lease lapsed",
+        completed_at=at + timedelta(seconds=1),
+    )
+
+    assert (first.completed, first.claim_released, first.claim_state) == (True, False, "expired")
+    assert (repeated.completed, repeated.claim_state) == (False, "expired")
+    assert tasks.require("native-work").state is TaskState.DONE
+    records = [e for e in ledger.snapshot() if e.kind == EXPIRED_CLAIM_KIND]
+    assert len(records) == 1
+    payload = records[0].payload
+    assert payload["claim_id"] == "native-work-claim"
+    assert payload["competing_claims"] == []
+    assert payload["expired_at"] == (NOW + timedelta(seconds=1, hours=1)).isoformat()
+    assert payload["review_id"] == "review-ready"
+
+
+def test_completion_refuses_expired_claim_whose_scope_was_claimed_since(
+    tmp_path: Path,
+) -> None:
+    tasks, workspace, claims, workflow, _, ledger, service = setup(tmp_path)
+    prove_merged(tmp_path, workspace, workflow)
+    later = NOW + timedelta(hours=1, minutes=30)
+    workspace.create_change_set(
+        id="other-cs",
+        goal="someone else's work",
+        base_revision="HEAD",
+        scopes=(Scope.file("README.md"),),
+        created_at=later,
+    )
+    claims.acquire(
+        "other-cs",
+        id="other-claim",
+        agent_id="worker-2",
+        session_id="session-2",
+        acquired_at=later,
+        lease_seconds=600,
+    )
+    claims.release(
+        "other-claim",
+        agent_id="worker-2",
+        session_id="session-2",
+        released_at=later + timedelta(minutes=5),
+        reason="done elsewhere",
+    )
+
+    with pytest.raises(TaskCompletionError, match="claimed since by other-claim"):
         service.complete(
             "native-work",
             actor_id="worker-1",
@@ -176,6 +231,7 @@ def test_completion_refuses_expired_bound_claim(tmp_path: Path) -> None:
             completed_at=NOW + timedelta(hours=2),
         )
     assert tasks.require("native-work").state is TaskState.IN_PROGRESS
+    assert not [e for e in ledger.snapshot() if e.kind == EXPIRED_CLAIM_KIND]
 
 
 def test_completion_accepts_matching_released_claim_and_rejects_changed_retry(
