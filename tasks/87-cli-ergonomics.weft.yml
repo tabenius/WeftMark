@@ -104,3 +104,78 @@ tasks:
         command: python -m pytest -q tests/tui
     notes: >
       The original draft is preserved verbatim on branch feat/tui-help-tutorial.
+
+  - slug: tui-legend-help
+    title: TUI help and legend built from the bindings the dispatcher resolves
+    status: in_progress
+    priority: P2
+    depends:
+      - tui-tutorial
+    purpose: >
+      Contextual help listed only a screen's own bindings as raw key names such
+      as question_mark. It omitted the arrows, Enter and paging keys the focused
+      list handles and the app-level quit and command palette, so the keys a
+      newcomer tries first were missing. Help was unreachable from inspectors,
+      and arrows did not mirror h and l.
+    scope:
+      files:
+        - src/weftmark/tui/screens.py
+        - tests/tui/test_help.py
+        - tests/tui/test_screens.py
+        - tests/tui/test_tutorial.py
+        - tasks/87-cli-ergonomics.weft.yml
+      contracts:
+        - surface:tui-review
+    deliverables:
+      - Help generated from Textual active bindings, grouped by screen, focused widget and app, with display key names.
+      - Help reachable from every screen except help itself; left and right mirror h and l.
+    accept:
+      - Every binding on every screen, including inherited ones, has a callable action and a description.
+      - Help lists the focused list's Enter and arrows beside the screen keys that share their action.
+    negative:
+      - No key list is maintained by hand outside binding tables.
+      - Help never nests help.
+    evidence:
+      - kind: test
+        required: true
+        command: python -m pytest -q tests/tui
+
+  - slug: tui-themes
+    title: ragbaz themes, Nerd Font toggle, automatic mono and settings in the TUI
+    status: in_progress
+    priority: P2
+    depends:
+      - tui-legend-help
+    purpose: >
+      The terminal reviewer ran on Textual defaults: none of the ragbaz terminal
+      themes, no glyph policy or Nerd Font option, no colourless mode for
+      NO_COLOR or dumb terminals, status shown by word alone, and no settings.
+      The ragbaz design language makes each of those a conformance rule.
+    scope:
+      files:
+        - src/weftmark/_vendor/**
+        - src/weftmark/tui/settings.py
+        - src/weftmark/tui/app.py
+        - src/weftmark/tui/screens.py
+        - src/weftmark/cli/main.py
+        - tests/tui/test_settings.py
+        - docs/CLI.md
+        - pyproject.toml
+        - tasks/87-cli-ergonomics.weft.yml
+      contracts:
+        - surface:tui-review
+        - contract:ragbaz-design-language
+    deliverables:
+      - The design system's generated token module vendored with a hash lock, and Textual themes built only from its roles.
+      - Settings for theme (auto, ragbaz, ragbaz-night, ragbaz-white, mono) and Nerd Font from defaults, config file, environment, flags and the TUI, each with provenance and an explicit save.
+      - Readiness as glyph plus word plus colour, and a gutter selection marker beside reverse video.
+    accept:
+      - auto resolves to mono under NO_COLOR, WEFTMARK_COLOR=never, TERM=dumb or no terminal, and an explicit theme overrides NO_COLOR.
+      - Nerd Font glyphs appear only when requested, and help key names narrow to words in ASCII mode.
+    negative:
+      - No literal colour or glyph in the TUI; the vendored module is never hand-edited.
+      - The base CLI still imports without Textual, and unknown config keys are rejected.
+    evidence:
+      - kind: test
+        required: true
+        command: python -m pytest -q tests/tui tests/architecture
