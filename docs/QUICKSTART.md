@@ -94,6 +94,8 @@ For dependency-aware work, use the native task path:
 `task claim` (which creates the Change Set and claim) → the same commit,
 evidence and review steps → `task complete --reason ...`. Use `task complete`
 to finish a task; `task transition` deliberately cannot set `done`.
+Work merged without a native claim is closed with `task reconcile` instead;
+see [`CLI.md`](CLI.md#closing-work-that-was-never-claimed).
 
 ## 7. Troubleshooting
 

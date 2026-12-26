@@ -121,9 +121,16 @@ class TaskStatus:
 
 @dataclass(frozen=True, slots=True)
 class TaskChangeSetLink:
+    """A task's durable link to a Change Set.
+
+    ``reserved``/``completed`` links come from native work bindings and name
+    their claim. A ``reconciled`` link comes from a task reconciliation: the
+    work merged without a native claim, so ``claim_id`` is ``None``.
+    """
+
     task_id: str
     change_set_id: str
-    claim_id: str
+    claim_id: str | None
     binding_state: str
 
 
@@ -368,12 +375,17 @@ class StatusService:
             for value in self._tasks.list()
         )
         latest_bindings: dict[str, Mapping[str, Any]] = {}
+        reconciliations: dict[str, Mapping[str, Any]] = {}
         for entry in entries:
             if entry.kind == "task_work_claim":
                 latest_bindings[entry.entity_id] = entry.payload
+            elif entry.kind == "task_reconciliation":
+                reconciliations[entry.entity_id] = entry.payload
         links = tuple(
-            _task_link(task_id, payload)
-            for task_id, payload in sorted(latest_bindings.items())
+            _task_link(task_id, latest_bindings[task_id])
+            if task_id in latest_bindings
+            else _reconciled_link(task_id, reconciliations[task_id])
+            for task_id in sorted(latest_bindings.keys() | reconciliations.keys())
         )
         return tasks, links
 
@@ -433,6 +445,18 @@ def _task_link(task_id: str, payload: Mapping[str, Any]) -> TaskChangeSetLink:
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("stored native task work binding is malformed") from error
+
+
+def _reconciled_link(task_id: str, payload: Mapping[str, Any]) -> TaskChangeSetLink:
+    try:
+        if payload["schema_version"] != 1 or payload["task_id"] != task_id:
+            raise ValueError("reconciliation contract mismatch")
+        change_set_id = str(payload["change_set_id"]).strip()
+        if not change_set_id:
+            raise ValueError("empty reconciliation identity")
+        return TaskChangeSetLink(task_id, change_set_id, None, "reconciled")
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("stored native task reconciliation is malformed") from error
 
 
 def _scope_collision_to_payload(value: ScopeCollision) -> dict[str, Any]:
