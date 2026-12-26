@@ -1761,7 +1761,7 @@ def _emit_native_task_completion(
     print(f"{action} {payload['task_id']}  {payload['change_set_id']}")
     print(f"  review: {payload['review_id']}  head: {payload['head_sha']}")
     if payload.get("claim_state") == "expired":
-        print(f"  claim: {payload['claim_id']}  expired; nobody claimed its scopes since")
+        print(f"  claim: {payload['claim_id']}  expired; nobody claimed its scopes before the merge")
     else:
         print(f"  claim: {payload['claim_id']}  released:{payload['claim_released']}")
 
