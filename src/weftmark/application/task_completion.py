@@ -350,7 +350,7 @@ def _proof_from_entries(
     if state is LockState.EXPIRED and not (excused or allow_expired):
         raise TaskCompletionError(
             "expired bound claim cannot authorize task completion without a "
-            "recorded check that its scopes were not claimed since"
+            "recorded check that its scopes were not claimed before the merge"
         )
     if current.state is TaskState.DONE and state is not LockState.RELEASED and not excused:
         raise TaskCompletionError("completed task does not have a prior claim release")
